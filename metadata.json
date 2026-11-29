@@ -1,0 +1,6 @@
+{
+  "name": "Fazal AI Assistant",
+  "description": "A modern, fully responsive AI chatbot website with a clean and futuristic UI.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
