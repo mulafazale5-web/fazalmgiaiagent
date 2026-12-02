@@ -3,6 +3,8 @@ import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
+import { buildSystemInstruction } from "./shared/prompt";
+import { verifyBearerToken } from "./shared/firebaseAdmin";
 
 async function startServer() {
   const app = express();
@@ -10,9 +12,29 @@ async function startServer() {
 
   app.use(express.json());
 
-  // API routes
+  // Verify regular user Firebase session
+  app.get("/api/auth/session", async (req, res) => {
+    const decoded = await verifyBearerToken(req.headers.authorization);
+    if (!decoded) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    return res.json({
+      uid: decoded.uid,
+      email: decoded.email || "",
+      displayName: decoded.name || "",
+    });
+  });
+
+  // Protected AI chat streaming endpoint
   app.post("/api/chat", async (req, res) => {
     try {
+      const decoded = await verifyBearerToken(req.headers.authorization);
+      if (!decoded) {
+        return res.status(401).json({
+          error: "Authentication required. Please sign in to use Fazal AI.",
+        });
+      }
+
       const { messages, language } = req.body;
 
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -44,18 +66,11 @@ async function startServer() {
         parts: [{ text: m.text || "" }],
       }));
 
-      const languageNote =
-        language === "ur"
-          ? " The user has selected Urdu mode; respond in natural Urdu (or bilingual Urdu/English when explaining code) unless asked otherwise."
-          : "";
-
       const response = await ai.models.generateContentStream({
         model: "gemini-3.1-flash-lite",
         contents: chatContents,
         config: {
-          systemInstruction:
-            "You are Fazal AI Assistant, a powerful and helpful AI designed to assist with coding, English learning, Islamic knowledge, and general knowledge. Be polite, concise, and highly intelligent." +
-            languageNote,
+          systemInstruction: buildSystemInstruction(language),
         },
       });
 
@@ -81,6 +96,7 @@ async function startServer() {
       }
     }
   });
+
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {

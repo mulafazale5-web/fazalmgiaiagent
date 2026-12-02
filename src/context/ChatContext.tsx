@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
+import { useAuth } from "./AuthContext";
 
 export interface Message {
   id: string;
@@ -27,44 +28,59 @@ interface ChatContextState {
 
 const ChatContext = createContext<ChatContextState | undefined>(undefined);
 
+function createEmptySession(): ChatSession {
+  return {
+    id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
+    title: "New Chat",
+    messages: [],
+    updatedAt: Date.now(),
+  };
+}
+
 export function ChatProvider({ children }: { children: React.ReactNode }) {
-  const [sessions, setSessions] = useState<ChatSession[]>(() => {
-    const saved = localStorage.getItem("fazal-chat-sessions");
+  const { user } = useAuth();
+  const storageKey = user
+    ? `fazal-chat-sessions-${user.uid}`
+    : "fazal-chat-sessions-guest";
+
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [hydratedKey, setHydratedKey] = useState<string>("");
+
+  // Load user-scoped localStorage chat sessions when auth state changes
+  useEffect(() => {
+    let loaded: ChatSession[] = [];
+    const saved = localStorage.getItem(storageKey);
     if (saved) {
       try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return [];
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) loaded = parsed;
+      } catch {
+        loaded = [];
       }
     }
-    return [];
-  });
 
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
-    if (sessions.length > 0) return sessions[0].id;
-    return null;
-  });
+    if (loaded.length === 0) {
+      const initial = createEmptySession();
+      loaded = [initial];
+    }
 
+    setSessions(loaded);
+    setActiveSessionId(loaded[0].id);
+    setHydratedKey(storageKey);
+  }, [storageKey]);
+
+  // Persist localStorage only after hydration for the current user key
   useEffect(() => {
-    localStorage.setItem("fazal-chat-sessions", JSON.stringify(sessions));
-  }, [sessions]);
+    if (hydratedKey !== storageKey || sessions.length === 0) return;
+    localStorage.setItem(storageKey, JSON.stringify(sessions));
+  }, [sessions, storageKey, hydratedKey]);
 
   const createNewSession = () => {
-    const newSession: ChatSession = {
-      id: Date.now().toString(),
-      title: "New Chat",
-      messages: [],
-      updatedAt: Date.now(),
-    };
+    const newSession = createEmptySession();
     setSessions((prev) => [newSession, ...prev]);
     setActiveSessionId(newSession.id);
   };
-
-  useEffect(() => {
-    if (sessions.length === 0) {
-      createNewSession();
-    }
-  }, []);
 
   const setActiveSession = (id: string) => {
     setActiveSessionId(id);
@@ -83,7 +99,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setSessions((prev) =>
       prev.map((session) => {
         if (session.id === activeSessionId) {
-          // If this is the first message and it's from the user, set the title
           let title = session.title;
           if (session.messages.length === 0 && role === "user") {
             title = text.slice(0, 30) + (text.length > 30 ? "..." : "");
@@ -131,7 +146,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setSessions((prev) => {
       const updated = prev.filter((s) => s.id !== id);
       if (updated.length === 0) {
-        setTimeout(createNewSession, 0);
+        const fresh = createEmptySession();
+        setActiveSessionId(fresh.id);
+        return [fresh];
       } else if (activeSessionId === id) {
         setActiveSessionId(updated[0].id);
       }

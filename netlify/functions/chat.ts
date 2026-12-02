@@ -1,4 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
+import { buildSystemInstruction } from "../../shared/prompt";
+import { verifyBearerToken } from "../../shared/firebaseAdmin";
 
 interface ChatMessageInput {
   role: string;
@@ -13,6 +15,19 @@ export default async (req: Request): Promise<Response> => {
     });
   }
 
+  const decoded = await verifyBearerToken(req.headers.get("authorization"));
+  if (!decoded) {
+    return new Response(
+      JSON.stringify({
+        error: "Authentication required. Please sign in to use Fazal AI.",
+      }),
+      {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }
+    );
+  }
+
   try {
     const body = (await req.json()) as {
       messages?: ChatMessageInput[];
@@ -21,10 +36,13 @@ export default async (req: Request): Promise<Response> => {
     const { messages, language } = body;
 
     if (!Array.isArray(messages) || messages.length === 0) {
-      return new Response(JSON.stringify({ error: "Messages array is required" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ error: "Messages array is required" }),
+        {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        }
+      );
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
@@ -58,18 +76,11 @@ export default async (req: Request): Promise<Response> => {
       parts: [{ text: m.text || "" }],
     }));
 
-    const languageNote =
-      language === "ur"
-        ? " The user has selected Urdu mode; respond in natural Urdu (or bilingual Urdu/English when explaining code) unless asked otherwise."
-        : "";
-
     const responseStream = await ai.models.generateContentStream({
       model: "gemini-3.1-flash-lite",
       contents: chatContents,
       config: {
-        systemInstruction:
-          "You are Fazal AI Assistant, a powerful and helpful AI designed to assist with coding, English learning, Islamic knowledge, and general knowledge. Be polite, concise, and highly intelligent." +
-          languageNote,
+        systemInstruction: buildSystemInstruction(language),
       },
     });
 

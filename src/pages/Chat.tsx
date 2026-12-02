@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import { useChat } from "../context/ChatContext";
+import { useAuth } from "../context/AuthContext";
+import FeedbackModal from "../components/FeedbackModal";
+import StarRating from "../components/StarRating";
 import {
   Send,
   Mic,
@@ -18,6 +21,8 @@ import {
   Code2,
   BookOpen,
   Sparkles,
+  MessageSquarePlus,
+  ArrowDown,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -48,6 +53,8 @@ const QUICK_PROMPTS = [
 
 export default function Chat() {
   const { sessions, activeSessionId, addMessage, clearChat } = useChat();
+  const { getIdToken, logout } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
@@ -58,6 +65,16 @@ export default function Chat() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [language, setLanguage] = useState<"en" | "ur">("en");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackReference, setFeedbackReference] = useState("");
+  const [feedbackRating, setFeedbackRating] = useState<number>(0);
+  const [ratingsByMessageId, setRatingsByMessageId] = useState<
+    Record<string, number>
+  >({});
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const handledQueryPromptRef = useRef<string | null>(null);
@@ -67,6 +84,13 @@ export default function Chat() {
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const handleScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 160);
   };
 
   useEffect(() => {
@@ -100,14 +124,30 @@ export default function Chat() {
       setStreamingText("");
 
       try {
+        const token = await getIdToken();
+        if (!token) {
+          await logout();
+          navigate("/login", { replace: true });
+          return;
+        }
+
         const response = await fetch("/api/chat", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
             messages: [...messages, { role: "user", text: userText }],
             language,
           }),
         });
+
+        if (response.status === 401) {
+          await logout();
+          navigate("/login", { replace: true });
+          return;
+        }
 
         if (!response.ok) {
           let serverError = "Failed to fetch response from server.";
@@ -178,7 +218,16 @@ export default function Chat() {
         setIsTyping(false);
       }
     },
-    [activeSessionId, addMessage, isTyping, language, messages]
+    [
+      activeSessionId,
+      addMessage,
+      getIdToken,
+      isTyping,
+      language,
+      logout,
+      messages,
+      navigate,
+    ]
   );
 
   // Support launching a prompt directly from Home page (?prompt=...)
@@ -302,6 +351,31 @@ export default function Chat() {
     setConfirmClear(false);
   };
 
+  const openFeedbackForMessage = (index: number) => {
+    const aiMsg = messages[index];
+    const prevUserMsg =
+      index > 0 && messages[index - 1]?.role === "user"
+        ? messages[index - 1].text
+        : "";
+    const parts: string[] = [];
+    if (prevUserMsg) {
+      parts.push(`Q: ${prevUserMsg.slice(0, 160)}`);
+    }
+    if (aiMsg?.text) {
+      parts.push(`A: ${aiMsg.text.slice(0, 220)}`);
+    }
+    setFeedbackReference(parts.join(" | "));
+    setFeedbackRating((aiMsg && ratingsByMessageId[aiMsg.id]) || 0);
+    setFeedbackOpen(true);
+  };
+
+  const handleRateMessage = (messageId: string, rating: number) => {
+    setRatingsByMessageId((prev) => ({
+      ...prev,
+      [messageId]: rating,
+    }));
+  };
+
   useEffect(() => {
     return () => {
       window.speechSynthesis.cancel();
@@ -319,7 +393,7 @@ export default function Chat() {
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-slate-50 dark:bg-[#090D16] relative">
       {/* Chat Workspace Header */}
-      <div className="flex items-center justify-between gap-3 px-3 sm:px-6 h-14 sm:h-16 border-b border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md shrink-0 z-10">
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-6 h-12 sm:h-16 border-b border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md shrink-0 z-10">
         <div className="min-w-0 flex items-center gap-2">
           <h1 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
             {activeSession?.title || "New Chat"}
@@ -332,8 +406,22 @@ export default function Chat() {
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => {
+              setFeedbackReference("");
+              setFeedbackRating(0);
+              setFeedbackOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[36px] text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 rounded-lg transition-colors whitespace-nowrap"
+            title="Submit Feedback"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Feedback</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setLanguage((prev) => (prev === "en" ? "ur" : "en"))}
-            className="inline-flex items-center justify-center gap-1.5 px-3 min-h-[36px] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[36px] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 rounded-lg transition-colors whitespace-nowrap"
             title="Switch Language (English / Urdu)"
           >
             <Languages className="w-3.5 h-3.5 shrink-0" />
@@ -344,7 +432,7 @@ export default function Chat() {
             type="button"
             onClick={downloadChat}
             disabled={messages.length === 0}
-            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] px-2.5 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] px-2 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             title="Download Chat Transcript"
             aria-label="Download Chat Transcript"
           >
@@ -390,7 +478,12 @@ export default function Chat() {
       )}
 
       {/* Messages Viewport */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-y-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6"
+        >
         <div className="max-w-3xl lg:max-w-4xl mx-auto h-full flex flex-col">
           {messages.length === 0 && !isTyping ? (
             <div className="my-auto py-8 flex flex-col items-center text-center space-y-6">
@@ -434,17 +527,25 @@ export default function Chat() {
             </div>
           ) : (
             <div className="space-y-5 pb-2">
-              {messages.map((message) => (
+              {messages.map((message, index) => (
                 <div
                   key={message.id}
                   className={cn(
-                    "flex w-full",
-                    message.role === "user" ? "justify-end" : "justify-start"
+                    "flex w-full gap-3",
+                    message.role === "user" ? "justify-end" : "justify-start items-start"
                   )}
                 >
+                  {message.role === "ai" && (
+                    <div
+                      aria-hidden="true"
+                      className="hidden sm:flex w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 items-center justify-center shrink-0 mt-0.5 text-blue-600 dark:text-blue-400"
+                    >
+                      <Bot className="w-4 h-4" />
+                    </div>
+                  )}
                   <div
                     className={cn(
-                      "min-w-0 max-w-[90%] sm:max-w-[80%] lg:max-w-[75%] rounded-2xl px-4 py-3 sm:px-5 sm:py-4",
+                      "min-w-0 max-w-[92%] sm:max-w-[80%] lg:max-w-[75%] rounded-2xl px-4 py-3 sm:px-5 sm:py-4",
                       message.role === "user"
                         ? "bg-blue-600 text-white rounded-br-xs"
                         : "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-bl-xs border border-slate-200 dark:border-slate-800"
@@ -457,45 +558,78 @@ export default function Chat() {
                             {message.text}
                           </ReactMarkdown>
                         </div>
-                        <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => speakText(message.id, message.text)}
-                            className="inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                          >
-                            {speakingId === message.id ? (
-                              <>
-                                <VolumeX className="w-3.5 h-3.5" />
-                                <span>Stop</span>
-                              </>
-                            ) : (
-                              <>
-                                <Volume2 className="w-3.5 h-3.5" />
-                                <span>Listen</span>
-                              </>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              copyToClipboard(message.id, message.text)
-                            }
-                            className="inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                          >
-                            {copiedId === message.id ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-green-600 dark:text-green-400" />
-                                <span className="text-green-600 dark:text-green-400">
-                                  Copied
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
+                        <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                            <button
+                              type="button"
+                              onClick={() => speakText(message.id, message.text)}
+                              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] sm:min-h-[32px] rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                              {speakingId === message.id ? (
+                                <>
+                                  <VolumeX className="w-3.5 h-3.5" />
+                                  <span>Stop</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                  <span>Listen</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                copyToClipboard(message.id, message.text)
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] sm:min-h-[32px] rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                              {copiedId === message.id ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-green-600 dark:text-green-400" />
+                                  <span className="text-green-600 dark:text-green-400">
+                                    Copied
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openFeedbackForMessage(index)}
+                              className={cn(
+                                "inline-flex items-center gap-1.5 px-2.5 min-h-[34px] sm:min-h-[32px] rounded-lg text-xs font-medium transition-colors",
+                                ratingsByMessageId[message.id]
+                                  ? "text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70"
+                                  : "text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              )}
+                            >
+                              <MessageSquarePlus className="w-3.5 h-3.5" />
+                              <span>
+                                {ratingsByMessageId[message.id]
+                                  ? "Submit Feedback"
+                                  : "Feedback"}
+                              </span>
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <StarRating
+                              size="sm"
+                              value={ratingsByMessageId[message.id] || 0}
+                              onChange={(r) => handleRateMessage(message.id, r)}
+                              label="Rate this AI response"
+                            />
+                            {ratingsByMessageId[message.id] ? (
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                                {ratingsByMessageId[message.id]}/5
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                       </>
                     ) : (
@@ -508,8 +642,14 @@ export default function Chat() {
               ))}
 
               {isTyping && streamingText && (
-                <div className="flex w-full justify-start">
-                  <div className="min-w-0 max-w-[90%] sm:max-w-[80%] lg:max-w-[75%] rounded-2xl rounded-bl-xs px-4 py-3 sm:px-5 sm:py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800">
+                <div className="flex w-full justify-start items-start gap-3">
+                  <div
+                    aria-hidden="true"
+                    className="hidden sm:flex w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 items-center justify-center shrink-0 mt-0.5 text-blue-600 dark:text-blue-400"
+                  >
+                    <Bot className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 max-w-[92%] sm:max-w-[80%] lg:max-w-[75%] rounded-2xl rounded-bl-xs px-4 py-3 sm:px-5 sm:py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800">
                     <div className="markdown-body prose prose-slate dark:prose-invert max-w-none">
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>
                         {streamingText}
@@ -520,7 +660,13 @@ export default function Chat() {
               )}
 
               {isTyping && !streamingText && (
-                <div className="flex w-full justify-start">
+                <div className="flex w-full justify-start items-start gap-3">
+                  <div
+                    aria-hidden="true"
+                    className="hidden sm:flex w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 items-center justify-center shrink-0 mt-0.5 text-blue-600 dark:text-blue-400"
+                  >
+                    <Bot className="w-4 h-4" />
+                  </div>
                   <div
                     aria-label="Fazal AI is typing"
                     className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl rounded-bl-xs px-5 py-4 flex items-center space-x-1.5"
@@ -546,6 +692,19 @@ export default function Chat() {
         </div>
       </div>
 
+      {/* Scroll to Bottom Button */}
+      {showScrollBottom && messages.length > 0 && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          aria-label="Scroll to bottom"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-full bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 shadow-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+        >
+          <ArrowDown className="w-4 h-4" />
+        </button>
+      )}
+      </div>
+
       {/* Bottom Input Composer */}
       <div className="px-3 sm:px-6 lg:px-8 py-3 sm:py-4 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 shrink-0">
         <form
@@ -562,7 +721,7 @@ export default function Chat() {
                 ? "اپنا پیغام لکھیں..."
                 : "Ask Fazal AI anything..."
             }
-            className="flex-1 max-h-[160px] min-h-[52px] w-full resize-none bg-transparent py-3.5 pl-4 pr-26 focus:outline-none text-sm sm:text-[15px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className="flex-1 max-h-[160px] min-h-[52px] w-full resize-none bg-transparent py-3.5 pl-4 pr-28 focus:outline-none text-sm sm:text-[15px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
             rows={1}
             disabled={isTyping}
           />
@@ -606,6 +765,13 @@ export default function Chat() {
           <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
         </div>
       </div>
+
+      <FeedbackModal
+        isOpen={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        initialReference={feedbackReference}
+        initialRating={feedbackRating}
+      />
     </div>
   );
 }

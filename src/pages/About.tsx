@@ -86,17 +86,18 @@ export default function About() {
         </div>
       </section>
 
-      {/* Architecture & Privacy */}
+      {/* Creator & Architecture */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="space-y-2 max-w-2xl">
           <h2 className="font-display text-xl font-bold text-slate-950 dark:text-white">
-            Architecture &amp; Local Privacy
+            Creator &amp; Architecture
           </h2>
           <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-            Built with React, Tailwind CSS, and server-side Gemini API proxy
-            routes for Express and Netlify Functions. Your chat threads remain
-            stored locally in your browser so you can review, clear, or export
-            them anytime.
+            Created and configured by Fazal e Mula, a Pakistani student and
+            aspiring software engineer focused on full-stack web development and
+            intelligent AI applications. Built with React, Tailwind CSS, and
+            server-side Gemini API proxy routes, with chat history stored
+            locally in your browser.
           </p>
         </div>
         <Link
