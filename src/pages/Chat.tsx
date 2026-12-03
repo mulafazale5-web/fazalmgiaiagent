@@ -179,22 +179,27 @@ export default function Chat() {
           for (const line of lines) {
             const trimmed = line.trim();
             if (trimmed.startsWith("data: ") && trimmed !== "data: [DONE]") {
+              let data: { text?: string; error?: string } | null = null;
               try {
-                const data = JSON.parse(trimmed.slice(6));
-                if (data.error) {
-                  throw new Error(data.error);
-                }
-                if (data.text) {
-                  fullText += data.text;
-                  setStreamingText(fullText);
-                }
+                data = JSON.parse(trimmed.slice(6)) as {
+                  text?: string;
+                  error?: string;
+                };
               } catch (err) {
                 if (
                   err instanceof Error &&
                   err.message !== "Unexpected end of JSON input"
                 ) {
-                  console.error("Error parsing stream:", err);
+                  console.warn("Error parsing stream chunk:", err);
                 }
+              }
+
+              if (data?.error) {
+                throw new Error(data.error);
+              }
+              if (data?.text) {
+                fullText += data.text;
+                setStreamingText(fullText);
               }
             }
           }
@@ -210,9 +215,7 @@ export default function Chat() {
           error instanceof Error
             ? error.message
             : "Sorry, I encountered an error while processing your request.";
-        console.error("Chat error:", error);
         setErrorMsg(msg);
-        addMessage(`Error: ${msg}`, "ai");
       } finally {
         setStreamingText("");
         setIsTyping(false);

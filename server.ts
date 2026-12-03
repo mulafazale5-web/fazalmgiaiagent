@@ -2,9 +2,11 @@ import "dotenv/config";
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI } from "@google/genai";
-import { buildSystemInstruction } from "./shared/prompt";
 import { verifyBearerToken } from "./shared/firebaseAdmin";
+import {
+  createGeminiChatStream,
+  formatGeminiError,
+} from "./shared/geminiChat";
 
 async function startServer() {
   const app = express();
@@ -35,44 +37,24 @@ async function startServer() {
         });
       }
 
-      const { messages, language } = req.body;
+      const { messages, language } = (req.body || {}) as {
+        messages?: Array<{ role?: string; text?: string }>;
+        language?: "en" | "ur";
+      };
 
       if (!Array.isArray(messages) || messages.length === 0) {
         return res.status(400).json({ error: "Messages array is required" });
       }
 
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
       if (!apiKey) {
         return res.status(500).json({
           error:
-            "GEMINI_API_KEY is missing. Configure it in Settings > Secrets (AI Studio) or Environment Variables.",
+            "GEMINI_API_KEY is missing. Configure it in Settings > Secrets or Environment Variables.",
         });
       }
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            "User-Agent": "aistudio-build",
-          },
-        },
-      });
-
-      const chatContents = messages.map((m: { role?: string; text?: string }) => ({
-        role:
-          m.role === "ai" || m.role === "assistant" || m.role === "model"
-            ? "model"
-            : "user",
-        parts: [{ text: m.text || "" }],
-      }));
-
-      const response = await ai.models.generateContentStream({
-        model: "gemini-3.1-flash-lite",
-        contents: chatContents,
-        config: {
-          systemInstruction: buildSystemInstruction(language),
-        },
-      });
+      const response = await createGeminiChatStream(apiKey, messages, language);
 
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
@@ -88,10 +70,13 @@ async function startServer() {
       res.end();
     } catch (error) {
       console.error("Chat error:", error);
+      const formatted = formatGeminiError(error);
       if (!res.headersSent) {
-        res.status(500).json({ error: "Failed to process chat" });
+        res.status(formatted.status).json({ error: formatted.message });
       } else {
-        res.write(`data: ${JSON.stringify({ error: "Stream interrupted" })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({ error: formatted.message })}\n\n`
+        );
         res.end();
       }
     }

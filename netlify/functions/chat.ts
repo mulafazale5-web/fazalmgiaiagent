@@ -1,11 +1,9 @@
-import { GoogleGenAI } from "@google/genai";
-import { buildSystemInstruction } from "../../shared/prompt";
 import { verifyBearerToken } from "../../shared/firebaseAdmin";
-
-interface ChatMessageInput {
-  role: string;
-  text?: string;
-}
+import {
+  createGeminiChatStream,
+  formatGeminiError,
+  type IncomingChatMessage,
+} from "../../shared/geminiChat";
 
 export default async (req: Request): Promise<Response> => {
   if (req.method !== "POST") {
@@ -30,7 +28,7 @@ export default async (req: Request): Promise<Response> => {
 
   try {
     const body = (await req.json()) as {
-      messages?: ChatMessageInput[];
+      messages?: IncomingChatMessage[];
       language?: "en" | "ur";
     };
     const { messages, language } = body;
@@ -45,7 +43,7 @@ export default async (req: Request): Promise<Response> => {
       );
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return new Response(
         JSON.stringify({
@@ -59,30 +57,11 @@ export default async (req: Request): Promise<Response> => {
       );
     }
 
-    const ai = new GoogleGenAI({
+    const responseStream = await createGeminiChatStream(
       apiKey,
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    });
-
-    const chatContents = messages.map((m) => ({
-      role:
-        m.role === "ai" || m.role === "assistant" || m.role === "model"
-          ? "model"
-          : "user",
-      parts: [{ text: m.text || "" }],
-    }));
-
-    const responseStream = await ai.models.generateContentStream({
-      model: "gemini-3.1-flash-lite",
-      contents: chatContents,
-      config: {
-        systemInstruction: buildSystemInstruction(language),
-      },
-    });
+      messages,
+      language
+    );
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
@@ -100,9 +79,10 @@ export default async (req: Request): Promise<Response> => {
           controller.close();
         } catch (err) {
           console.error("Stream error:", err);
+          const formatted = formatGeminiError(err);
           controller.enqueue(
             encoder.encode(
-              `data: ${JSON.stringify({ error: "Stream interrupted" })}\n\n`
+              `data: ${JSON.stringify({ error: formatted.message })}\n\n`
             )
           );
           controller.close();
@@ -120,8 +100,9 @@ export default async (req: Request): Promise<Response> => {
     });
   } catch (error) {
     console.error("Netlify chat error:", error);
-    return new Response(JSON.stringify({ error: "Failed to process chat" }), {
-      status: 500,
+    const formatted = formatGeminiError(error);
+    return new Response(JSON.stringify({ error: formatted.message }), {
+      status: formatted.status,
       headers: { "Content-Type": "application/json" },
     });
   }
